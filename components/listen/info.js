@@ -1,11 +1,16 @@
 import Link from "next/link"
 import { useEffect, useState } from "react"
 
-export default function Info({ factorsIndex, letters, minFrequency, maxFrequency, sensitivity, setSensitivity, allFactors, highTransition, setBackgroundColor, setTextColor, textColor, backgroundColor, live, baseValue, highValues, lettersOrder, lettersHigh, variation, minOldFrequency, maxOldFrequency, consoleOpen, setConsoleOpen }) {
+export default function Info({ factorsIndex, letters, currentRange, oldRange, nextRange, nyquist, sensitivity, setSensitivity, allFactors, highTransition, setBackgroundColor, setTextColor, textColor, backgroundColor, live, baseValue, highValues, lettersOrder, lettersHigh, variation, consoleOpen, setConsoleOpen }) {
     
     useEffect(() => {
-        document.addEventListener('keypress', (e) => {if(e.key === 'c') setConsoleOpen((consoleOpen) => !consoleOpen)})
+        const onKey = (e) => {if(e.key === 'c') setConsoleOpen((consoleOpen) => !consoleOpen)}
+        document.addEventListener('keypress', onKey)
+        return () => document.removeEventListener('keypress', onKey)
     }, [])
+
+    // factorsIndex is indexed by band: find the letter that band drives
+    const letterOfBand = (band) => letters[lettersOrder.indexOf(band)]
 
     return (
         <header className={consoleOpen ? 'header__open':''}>
@@ -20,7 +25,7 @@ export default function Info({ factorsIndex, letters, minFrequency, maxFrequency
                         {factorsIndex.length > 0 &&
                             factorsIndex.map((fac, index) => {
                                 if(fac.factor === 0) return (
-                                <li key={`factor--0--${index}`}>Connection between [ {letters[index]} and {letters[fac.linkedTo]} ] (factor {fac.factor} — value {Math.round(allFactors[fac.factor] * 100) / 100})</li>
+                                <li key={`factor--0--${index}`}>Connection between [ {letterOfBand(index)} and {letterOfBand(fac.linkedTo)} ] (factor {fac.factor} — value {Math.round(allFactors[fac.factor] * 100) / 100})</li>
                             )})
                         }
                     </ul>
@@ -28,7 +33,7 @@ export default function Info({ factorsIndex, letters, minFrequency, maxFrequency
                         {factorsIndex.length > 0 &&
                             factorsIndex.map((fac, index) => {
                                 if(fac.factor === 1) return (
-                                <li key={`factor--1--${index}`}>Connection between [ {letters[index]} and {letters[fac.linkedTo]} ] (factor {fac.factor} — value {Math.round(allFactors[fac.factor] * 100) / 100})</li>
+                                <li key={`factor--1--${index}`}>Connection between [ {letterOfBand(index)} and {letterOfBand(fac.linkedTo)} ] (factor {fac.factor} — value {Math.round(allFactors[fac.factor] * 100) / 100})</li>
                             )})
                         }
                     </ul>
@@ -36,29 +41,30 @@ export default function Info({ factorsIndex, letters, minFrequency, maxFrequency
                         {factorsIndex.length > 0 &&
                             factorsIndex.map((fac, index) => {
                                 if(fac.factor === 2) return (
-                                <li key={`factor--2--${index}`}>Connection between [ {letters[index]} and {letters[fac.linkedTo]} ] (factor {fac.factor} — value {Math.round(allFactors[fac.factor] * 100) / 100})</li>
+                                <li key={`factor--2--${index}`}>Connection between [ {letterOfBand(index)} and {letterOfBand(fac.linkedTo)} ] (factor {fac.factor} — value {Math.round(allFactors[fac.factor] * 100) / 100})</li>
                             )})
                         }
                     </ul>
                 </ul>
                 <h3>Frequencies</h3>
                 <ul>
-                    <li>Base  — {Math.trunc(baseValue * sensitivity)}</li>
-                    <li>Variation  — {variation}</li>
+                    <li>Base  [ {lettersHigh.length > 0 ? `${lettersHigh[0].lo} — ${lettersHigh[0].hi} Hz` : '…'} ] — {Math.round(baseValue)}</li>
+                    <li>Variation  — {Math.round(variation)}</li>
                     <br/>
                     {
                         lettersHigh.length > 1 && letters.map((letter, index) => {
                             let i = lettersOrder[index]
                             return (
-                                <li key={`high--${index}`}>{letter.toUpperCase()}  = {i + 1}, frequencies [ {lettersHigh[i + 1].min} — {(lettersHigh[i + 1].min + lettersHigh[i + 1].length)} ]: {Math.trunc(highValues[i] * sensitivity)}</li>
+                                <li key={`high--${index}`}>{letter.toUpperCase()}  = {i + 1}, frequencies [ {lettersHigh[i + 1].lo} — {lettersHigh[i + 1].hi} Hz ]: {Math.round(highValues[i])}</li>
                             )
                         })
                     }
                 </ul>
                 <h3>Boundaries</h3>
-                <p>TOTAL: min: 0 / max: 127</p>
-                <p>CURRENT: min: {minOldFrequency} / max: {maxOldFrequency}
-                <br/>NEW: min: {minFrequency} / max: {maxFrequency}</p>
+                <p>TOTAL: 0 — {nyquist} Hz</p>
+                <p>PREVIOUS: {oldRange ? `${oldRange.fMin} — ${oldRange.fMax} Hz` : '—'}
+                <br/>CURRENT: {currentRange ? `${currentRange.fMin} — ${currentRange.fMax} Hz` : '—'}
+                <br/>NEXT (heard so far): {nextRange ? `${nextRange.fMin} — ${nextRange.fMax} Hz` : 'not enough music yet'}</p>
                 <p style={{color: 'yellow'}}>{highTransition && "Recalculating boundaries"}.</p>
                 <br />
                 <hr />

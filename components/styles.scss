@@ -32,6 +32,7 @@ header {
   font-family: monospace;
   font-size: 12px;
   position: absolute;
+  z-index: 1; // stay above the full-screen .logo (its `contain` puts it on its own layer)
   color: white;
   top: 0px;
   left: 0px;
@@ -146,6 +147,11 @@ header {
   align-items: center;
   justify-content: center;
   color: white;
+  // Fixed size + containment: when the letters change shape every frame,
+  // the browser only re-lays out the logo, not the whole page
+  width: 100vw;
+  height: 100vh;
+  contain: size layout style;
 
   span {
     letter-spacing: -26px;

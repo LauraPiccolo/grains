@@ -1,26 +1,13 @@
-import { use, useEffect, useRef, useState } from "react";
+import { forwardRef } from "react";
 
-export default function Letter({ letter, base, height, variation, factor, textColor }) {
-
-    const limitVal = (val) => {
-        return Math.round(val > 100 ? 100 : val);
-    }
-
+// The font axes (BASE / HGHT / VRTN) are written straight to the DOM by
+// ListenVisual's animation loop through this ref, without going through React.
+const Letter = forwardRef(function Letter({ letter, textColor }, ref) {
     return (
-        <>
-        <span
-            className="logo__letter"
-            style={{
-                fontVariationSettings: `
-                "BASE" ${limitVal(base)},
-                "HGHT" ${limitVal(height)}, 
-                "VRTN" ${variation}
-              `,
-            color: textColor}}
-        >
+        <span ref={ref} className="logo__letter" style={{ color: textColor }}>
             {letter}
-            {/* <p>{factor}</p> */}
         </span>
-        </>
     )
-}
+})
+
+export default Letter;
