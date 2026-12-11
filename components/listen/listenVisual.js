@@ -10,14 +10,16 @@ let rafID;
 let mic;
 let audioContext;
 let analyser;       // fast analyser, used for everything above crossoverHz
-let hiresAnalyser;  // precise analyser, used for the low bands and to find the range of the music
+let hiresAnalyser;  // precise analyser, only used to find the range of the music (not for display: it reacts later)
 let frequencyData;
 let hiresData;
 let sampleRate = 48000;
 
 const fftSize = 512;        // ~94Hz per bin at 48kHz, very fast
-const hiresFftSize = 2048;  // ~23Hz per bin at 48kHz, used only where it matters (bass)
-const crossoverHz = 500;    // Bands entirely below this use the precise analyser
+const hiresFftSize = 2048;  // ~23Hz per bin at 48kHz, used to measure the range of the music
+// Bands entirely below this are read from the precise analyser. 0 = off: the precise analyser
+// needs a longer slice of sound, which made the base ~15ms later (measured), so everything uses the fast one.
+const crossoverHz = 0;
 
 const frequencyLength = fftSize / 2;
 const hiresLength = hiresFftSize / 2;
@@ -31,7 +33,7 @@ const baseMaxDecibels = -10; // The maximum base value
 // ENVELOPE — values are "per frame at 60fps" and get corrected automatically
 // for other refresh rates (120Hz screens, slow machines...)
 const attack = 0.9;   // How fast letters grow when sound gets louder (1 = instant)
-const release = 0.12; // How fast letters shrink when sound gets quieter (lower = slower, smoother)
+const release = 0.07; // How fast letters shrink when sound gets quieter (lower = slower, smoother)
 
 // BANDS — 7 bands spaced like hearing (log scale) between the low and high end of the music
 const totalRangeAmount = 7;
@@ -43,24 +45,29 @@ const minRangeRatio = 8;      // Don't adapt if the music covers less than 3 oct
 
 // AUTO-LEVEL PER BAND — every band uses the full 0–100 range of its letter
 const peakHalfLife = 8;     // Seconds for a band's remembered peak to halve (lower = adapts faster)
-const minPeak = 60;         // A band is never boosted as if its peak were lower than this (stops noise from being blown up)
-const crossBandRatio = 0.7; // A band is never boosted more than 1 / 0.7 ≈ 1.4× compared to the loudest band
-const baseGain = 0.75;      // Base axis value when its band is at its peak (× 100)
-const heightGain = 0.85;    // Height axis value when its band is at its peak (× 100)
+const minPeak = 52;         // A band is never boosted as if its peak were lower than this (stops noise from being blown up)
+const crossBandRatio = 0.62; // A band is never boosted more than 1 / 0.62 ≈ 1.6× compared to the loudest band
+const baseGain = 0.82;      // Base axis value when its band is at its peak (× 100)
+const heightGain = 0.92;    // Height axis value when its band is at its peak (× 100)
 
 // BEAT DETECTION — looks at sudden increases across the whole spectrum
 const onsetSensitivity = 2.5; // Lower = more beats detected
 const onsetMinFlux = 1.5;   // Ignore anything smaller than this (silence, noise)
-const onsetMax = 8;         // Strongest possible kick added to the letters
+const onsetMax = 4;         // Strongest possible kick added to the letters
 const onsetDecay = 0.9;     // How fast the kick fades (lower = shorter kick)
 const onsetRefractory = 100; // Minimum time between two beats (ms)
 
 // SMOOTHING WITHOUT DELAY ("One Euro" filter, applied to every letter axis)
 // It smooths a lot when values only jitter, and almost not at all when they move fast (hits),
 // so it removes the shaking without making the letters slow.
-const smoothMinCutoff = 1.0; // Lower = calmer when the sound is steady (Hz)
+const smoothMinCutoff = 0.6; // Lower = calmer when the sound is steady (Hz)
 const smoothBeta = 0.05;     // Higher = fast moves go through more instantly
 const smoothDCutoff = 1.5;   // How the speed of change is measured (rarely needs changing)
+
+// DEAD ZONE — each letter ignores changes smaller than this (on the 0–100 scale).
+// Small wobbles are dropped entirely; bigger moves go through immediately (minus this amount),
+// so it calms the letters without making them late.
+const deadZone = 2.7;
 
 // Give each letter a fixed width (average over its shapes) so it doesn't push its neighbours.
 // Off: the logo's spacing (margins in styles.scss) is tuned for the letters' natural widths.
@@ -124,7 +131,17 @@ const makeBands = ({ fMin, fMax }) => {
   for (let i = 1; i < totalRangeAmount; i++) edges.push(fMin * Math.pow(fMax / fMin, i / totalRangeAmount));
   edges.push(fMax);
   const bands = [];
-  for (let i = 0; i < totalRangeAmount; i++) bands.push(toBand(edges[i], edges[i + 1]));
+  for (let i = 0; i < totalRangeAmount; i++) {
+    const band = toBand(edges[i], edges[i + 1]);
+    // With coarse bins, low bands could land on the same bin: make each start after the previous one
+    const prev = bands[i - 1];
+    if (prev && prev.hires === band.hires && band.start < prev.end) {
+      const bins = band.hires ? hiresLength : frequencyLength;
+      band.start = Math.min(prev.end, bins - 1);
+      band.end = Math.min(bins, Math.max(band.end, band.start + 1));
+    }
+    bands.push(band);
+  }
   return bands;
 }
 
@@ -200,6 +217,7 @@ export default function ListenVisual({ live }) {
   const prevRawRef = useRef(new Uint8Array(frequencyLength))
   const fluxRef = useRef({ mean: 0, dev: 0, kick: 0, lastOnset: 0 })
   const peaksRef = useRef(new Float32Array(totalRangeAmount))
+  const heldRef = useRef(new Float32Array(7)) // dead zone: last accepted value per output
   const filtersRef = useRef(null)
   if (!filtersRef.current) filtersRef.current = Array.from({ length: 7 }, () => new OneEuroFilter(smoothMinCutoff, smoothBeta, smoothDCutoff))
   const displayRef = useRef({ base: 0, highs: [0,0,0,0,0,0] }) // for the console
@@ -400,7 +418,12 @@ export default function ListenVisual({ live }) {
     const filters = filtersRef.current;
     for (let c = 0; c < out.length; c++) {
       const activity = Math.min(1, Math.max(0, out[c] / 100));
-      out[c] = filters[c].filter(out[c] + kick * activity, dt / 1000);
+      const target = out[c] + kick * activity;
+      const held = heldRef.current;
+      const diff = target - held[c];
+      if (diff > deadZone) held[c] = target - deadZone;
+      else if (diff < -deadZone) held[c] = target + deadZone;
+      out[c] = filters[c].filter(held[c], dt / 1000);
     }
 
     const base = out[0];
